@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.4.0 — 2026-11-10
+
+### Fixed
+
+- **Lifecycle Race Condition in Projection Cache Deletion**: Fixed an issue where releasing a live session emitted `session/disposed`, triggering `@deepseek-ai/dsh-session-projection-cache` to asynchronously rewrite a checkpoint back to disk after deletion had completed. `release(sessionId)` is now invoked prior to cache removal so all live-to-cold write-backs are queued first.
+- **I/O Settle Delay (`CACHE_SETTLE_MS`)**: Added a 50ms buffer in `removeProjectionCache` to allow asynchronous write-behind tasks to settle before unlinking checkpoint files from `storageDomain` and disk.
+
 ## 1.3.0 — 2026-11-10
 
 ### Added

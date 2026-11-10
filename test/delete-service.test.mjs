@@ -161,6 +161,54 @@ test('SessionDeleteService describe and full delete lifecycle', async (t) => {
     assert.equal(calls.sessionDetached.length, 1);
   });
 
+  await t.test('release teardown before cache removal prevents resurrected projection cache', async () => {
+    const liveSessionId = 'session-resurrected-1111-2222-333344445555';
+    const liveLogFile = path.join(tempDir, liveSessionId, 'session.v4.jsonl.zstd');
+    await fs.mkdir(path.dirname(liveLogFile), { recursive: true });
+    await fs.writeFile(liveLogFile, 'live-data');
+
+    const liveCacheFile = path.join(projCacheDir, `${liveSessionId}.json`);
+
+    const contextWithFlushOnDispose = {
+      ...mockContext,
+      get: (serviceName) => {
+        if (serviceName === 'storageDomain') {
+          return {
+            get: (domainName) => ({
+              table: () => ({
+                delete: async () => true
+              })
+            })
+          };
+        }
+        return mockContext.get(serviceName);
+      },
+      sessions: {
+        get: (id) => (id === liveSessionId ? { header: { id: liveSessionId }, id: liveSessionId } : undefined),
+        flush: async () => {},
+        store: new Map([[liveSessionId, { id: liveSessionId }]]),
+        detachEntered: (entry) => {
+          // Simulate dsh-session-projection-cache flushSoft on session/disposed:
+          // Re-creating the cache document during detach
+          fs.writeFile(liveCacheFile, '{"version":7,"record":{"resurrected":true}}');
+        }
+      },
+      sessionPersistence: {
+        stat: async () => ({ header: { id: liveSessionId }, sizeBytes: 100 }),
+        list: async () => [],
+        locate: () => ({ path: liveLogFile })
+      }
+    };
+
+    const flushService = new SessionDeleteService(contextWithFlushOnDispose);
+    const result = await flushService.deleteSession({ sessionId: liveSessionId });
+
+    assert.equal(result.deleted, true);
+    // Cache must be cleanly unlinked even if detachEntered wrote it back
+    const fileExists = await fs.stat(liveCacheFile).then(() => true, () => false);
+    assert.equal(fileExists, false, 'resurrected cache file from session/disposed must be purged');
+  });
+
   await t.test('unpinSession failures do not block the release lifecycle', async () => {
     const brokenContext = {
       ...mockContext,
