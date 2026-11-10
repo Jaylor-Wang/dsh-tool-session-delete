@@ -17,6 +17,15 @@ test('SessionDeleteService describe and full delete lifecycle', async (t) => {
   const logFile = path.join(sessionDir, 'session.v4.jsonl.zstd');
   await fs.writeFile(logFile, 'mock-log-bytes-content-12345');
 
+  const projCacheDir = path.join(tempDir, 'storages', 'session_projcache', 'sessions');
+  await fs.mkdir(projCacheDir, { recursive: true });
+  const targetCacheFile = path.join(projCacheDir, `${sessionId}.json`);
+  await fs.writeFile(targetCacheFile, '{"version":7,"record":{}}');
+
+  const orphanSessionId = 'session-99999999-aaaa-bbbb-cccc-999999999999';
+  const orphanCacheFile = path.join(projCacheDir, `${orphanSessionId}.json`);
+  await fs.writeFile(orphanCacheFile, '{"version":7,"record":{}}');
+
   const calls = {
     parallel: [],
     flushed: [],
@@ -49,6 +58,9 @@ test('SessionDeleteService describe and full delete lifecycle', async (t) => {
       return [{ kind: 'schedule', items: [{ id: 'rem-1', label: 'Reminder 1' }] }];
     },
     get: (serviceName) => {
+      if (serviceName === 'dshHomePath') {
+        return (...segments) => path.join(tempDir, ...segments);
+      }
       if (serviceName === 'workspaceRegistry') {
         return {
           archiveSession: async (id, opts) => { calls.archived.push({ id, opts }); },
@@ -95,6 +107,9 @@ test('SessionDeleteService describe and full delete lifecycle', async (t) => {
         header: { id: sessionId, cwd: 'E:/Github/workspace' },
         sizeBytes: 10240
       }),
+      list: async () => [
+        { header: { id: sessionId, cwd: 'E:/Github/workspace' } }
+      ],
       locate: (header) => ({ path: logFile })
     }
   };
@@ -127,8 +142,16 @@ test('SessionDeleteService describe and full delete lifecycle', async (t) => {
     const dirStillExists = await fs.stat(sessionDir).then(() => true, () => false);
     assert.equal(dirStillExists, false, 'session directory must be removed from disk');
 
-    // 3. Projection cache cleared
-    assert.deepEqual(calls.projCacheDeleted, [{ domain: 'session_projcache', table: 'sessions', id: sessionId }]);
+    // 3. Projection cache cleared from domain table and disk
+    assert.deepEqual(calls.projCacheDeleted, [
+      { domain: 'session_projcache', table: 'sessions', id: sessionId },
+      { domain: 'session_projcache', table: 'sessions', id: orphanSessionId }
+    ]);
+    const targetCacheStillExists = await fs.stat(targetCacheFile).then(() => true, () => false);
+    assert.equal(targetCacheStillExists, false, 'target session projection cache must be removed from disk');
+    const orphanCacheStillExists = await fs.stat(orphanCacheFile).then(() => true, () => false);
+    assert.equal(orphanCacheStillExists, false, 'orphaned projection cache file must be pruned from disk');
+    assert.deepEqual(res.removed.orphanedProjectionCaches, [orphanSessionId]);
 
     // 4. Teardown and unpinning
     assert.deepEqual(calls.unarchived, [sessionId]);

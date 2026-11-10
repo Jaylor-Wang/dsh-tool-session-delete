@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.3.0 — 2026-11-10
+
+### Added
+
+- **Physical Projection Cache Deletion**: Defensively unlinks the session's `.json` projection cache document directly from `storages/session_projcache/sessions` on disk, guaranteeing that cache files are removed even when the in-memory storage table is out of sync or cold.
+- **Orphaned Projection Cache Auto-Pruning (`cleanOrphanedProjectionCaches`)**: Automatically detects and prunes historical orphaned checkpoint files from disk whose associated sessions no longer exist in persistence or memory, preventing disk residue from accumulating.
+
 ## 1.2.0 — 2026-10-24
 
 ### Added
