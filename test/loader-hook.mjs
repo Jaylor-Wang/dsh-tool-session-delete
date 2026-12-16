@@ -1,4 +1,14 @@
 export async function resolve(specifier, context, nextResolve) {
+  if (specifier === '@deepseek-ai/dsh-session-persistence-jsonl') {
+    if (process.env.DSH_TEST_HOST_ROOT) {
+      const { pathToFileURL } = await import('node:url');
+      return nextResolve(pathToFileURL(`${process.env.DSH_TEST_HOST_ROOT}/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js`).href, context);
+    }
+    return {
+      format: 'module', shortCircuit: true,
+      url: 'data:text/javascript,export class JsonlSessionPersistence {}',
+    };
+  }
   if (specifier === '@deepseek-ai/dsh-typert-protocol') {
     return {
       format: 'module',

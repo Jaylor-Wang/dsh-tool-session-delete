@@ -4,6 +4,17 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.5.0 — 2026-12-16
+
+### Fixed
+
+- Abort before artifact removal when archive, stop, or live flush fails.
+- Verify runtime teardown, detach Sessions before Agents, and report partial registry/cache failures instead of complete success.
+- Use public JSONL snapshot locations for current and historical artifacts; reject unsupported backends and incompatible live registries before stopping work.
+- Define complete deletion independently of whether files existed, preserve incomplete attempts for same-process retries, and prevent concurrent deletes of one Session.
+- Keep confirmation disabled until details load, and keep incomplete deletions visible in the dialog instead of locally hiding their rows.
+- Add host/client failure regressions and opt-in installed-host persistence/lifecycle contract tests.
+
 ## 1.4.0 — 2026-11-10
 
 ### Fixed

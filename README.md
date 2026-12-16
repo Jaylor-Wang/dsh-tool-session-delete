@@ -48,14 +48,37 @@ The visible symptom of this is that deleting several sessions in a row makes the
 earlier ones reappear, and that archived rows come back stuck in Archived forever
 (the old id was never removed from the archive set, so it accumulated dead ids).
 
-`release()` therefore detaches through the same teardown the owning fiber uses,
-in the order the agent loop's own disposal uses — **agents first, then
-sessions** — plus `unarchiveSession(id)`, `unpinSession(id)`, and
+`release()` therefore detaches through the registries' teardown methods —
+**sessions first, then agents**, so `agent/disposed` cannot publish the Session
+again — plus `unarchiveSession(id)`, `unpinSession(id)`, and
 `workspace.detachSession(id)`. To withstand Windows transient filesystem locks
 (antivirus / indexers), `removeLog()` executes with progressive retry backoff
-(`rmWithRetry`) and deferred-delete verification. The browser keeps its own
-`retired` set and re-applies every retirement after each refresh, so rows stay
-retired until the Host's `api-session/removed` agrees.
+(`rmWithRetry`) and deferred-delete verification. The browser retires a row only
+after the Host reports a complete deletion.
+
+## Compatibility and failure handling
+
+The supported storage backend is `@deepseek-ai/dsh-session-persistence-jsonl`.
+The implementation was checked against DSH `0.3.0-rc.1` and requires public
+`stat().location` snapshots, including historical generations. SQLite and other
+backends are refused before archiving or stopping work; DSH currently has no
+backend-independent deletion API. Live teardown still uses internal registry
+methods, isolated behind capability and postcondition checks; incompatible live
+registries are refused before deletion.
+
+The confirmation button stays disabled until session details load successfully.
+Archive, stop, or flush failures abort before artifact removal (work may already
+be stopped and the Session may remain archived). `deleted: true` means the log,
+runtime, registry, and checkpoint stages all completed, even if no files existed.
+`removed` separately reports which artifacts were actually removed. Partial
+failures return `deleted: false`, `completed`, and `failures`; the dialog stays
+open and allows a retry. Incomplete attempts are retained in Host memory so a
+retry can finish after the log and live entry are gone; this retry state does not
+survive a Host restart. The archive gate remains closed until cleanup completes.
+
+Run `npm test` for regression tests. To also check installed-host persistence and
+lifecycle contracts, set `DSH_TEST_HOST_ROOT` to a DSH installation root and run
+`node --import=./test/loader.mjs --test test/host-contract.test.mjs`.
 
 ## Install
 

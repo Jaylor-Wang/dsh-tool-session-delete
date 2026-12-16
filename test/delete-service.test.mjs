@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { pathToFileURL } from 'node:url';
+import { JsonlSessionPersistence } from '@deepseek-ai/dsh-session-persistence-jsonl';
 
 // Import our SessionDeleteService via relative path
 const mod = await import('../lib/index.js');
@@ -12,6 +12,7 @@ const { SessionDeleteService } = mod;
 test('SessionDeleteService describe and full delete lifecycle', async (t) => {
   const sessionId = 'session-01234567-89ab-cdef-0123-456789abcdef';
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-test-session-'));
+  t.after(() => fs.rm(tempDir, { recursive: true, force: true }));
   const sessionDir = path.join(tempDir, sessionId);
   await fs.mkdir(sessionDir, { recursive: true });
   const logFile = path.join(sessionDir, 'session.v4.jsonl.zstd');
@@ -47,6 +48,8 @@ test('SessionDeleteService describe and full delete lifecycle', async (t) => {
     id: sessionId
   };
 
+  const agentStore = new Map([[sessionId, mockAgent]]);
+  const sessionStore = new Map([[sessionId, mockLiveSession]]);
   const mockContext = {
     logger: {
       warn: () => {}
@@ -90,28 +93,28 @@ test('SessionDeleteService describe and full delete lifecycle', async (t) => {
       }
       if (serviceName === 'agents') {
         return {
-          store: new Map([[sessionId, mockAgent]]),
-          detachEntered: (entry) => { calls.agentDetached.push(entry); }
+          store: agentStore,
+          detachEntered: (entry) => { calls.agentDetached.push(entry); agentStore.delete(entry.id); }
         };
       }
       return undefined;
     },
     sessions: {
-      get: (id) => (id === sessionId ? mockLiveSession : undefined),
+      get: (id) => sessionStore.get(id),
       flush: async (session) => { calls.flushed.push(session.id); },
-      store: new Map([[sessionId, mockLiveSession]]),
-      detachEntered: (entry) => { calls.sessionDetached.push(entry); }
+      store: sessionStore,
+      detachEntered: (entry) => { calls.sessionDetached.push(entry); sessionStore.delete(entry.id); }
     },
-    sessionPersistence: {
-      stat: async (id) => ({
+    sessionPersistence: Object.assign(Object.create(JsonlSessionPersistence.prototype), {
+      stat: async (id) => (await fs.stat(logFile).catch(() => undefined)) ? ({
         header: { id: sessionId, cwd: 'E:/Github/workspace' },
-        sizeBytes: 10240
-      }),
+        sizeBytes: 10240,
+        location: { kind: 'jsonl', path: logFile }
+      }) : undefined,
       list: async () => [
         { header: { id: sessionId, cwd: 'E:/Github/workspace' } }
       ],
-      locate: (header) => ({ path: logFile })
-    }
+    })
   };
 
   const service = new SessionDeleteService(mockContext);
@@ -168,6 +171,8 @@ test('SessionDeleteService describe and full delete lifecycle', async (t) => {
     await fs.writeFile(liveLogFile, 'live-data');
 
     const liveCacheFile = path.join(projCacheDir, `${liveSessionId}.json`);
+    const liveStore = new Map([[liveSessionId, { header: { id: liveSessionId }, id: liveSessionId }]]);
+    let checkpointWrite;
 
     const contextWithFlushOnDispose = {
       ...mockContext,
@@ -184,24 +189,26 @@ test('SessionDeleteService describe and full delete lifecycle', async (t) => {
         return mockContext.get(serviceName);
       },
       sessions: {
-        get: (id) => (id === liveSessionId ? { header: { id: liveSessionId }, id: liveSessionId } : undefined),
+        get: (id) => liveStore.get(id),
         flush: async () => {},
-        store: new Map([[liveSessionId, { id: liveSessionId }]]),
+        store: liveStore,
         detachEntered: (entry) => {
           // Simulate dsh-session-projection-cache flushSoft on session/disposed:
           // Re-creating the cache document during detach
-          fs.writeFile(liveCacheFile, '{"version":7,"record":{"resurrected":true}}');
+          liveStore.delete(entry.id);
+          checkpointWrite = fs.writeFile(liveCacheFile, '{"version":7,"record":{"resurrected":true}}');
         }
       },
-      sessionPersistence: {
-        stat: async () => ({ header: { id: liveSessionId }, sizeBytes: 100 }),
+      sessionPersistence: Object.assign(Object.create(JsonlSessionPersistence.prototype), {
+        stat: async () => (await fs.stat(liveLogFile).catch(() => undefined))
+          ? { header: { id: liveSessionId }, sizeBytes: 100, location: { kind: 'jsonl', path: liveLogFile } } : undefined,
         list: async () => [],
-        locate: () => ({ path: liveLogFile })
-      }
+      })
     };
 
     const flushService = new SessionDeleteService(contextWithFlushOnDispose);
     const result = await flushService.deleteSession({ sessionId: liveSessionId });
+    await checkpointWrite;
 
     assert.equal(result.deleted, true);
     // Cache must be cleanly unlinked even if detachEntered wrote it back
@@ -209,7 +216,7 @@ test('SessionDeleteService describe and full delete lifecycle', async (t) => {
     assert.equal(fileExists, false, 'resurrected cache file from session/disposed must be purged');
   });
 
-  await t.test('unpinSession failures do not block the release lifecycle', async () => {
+  await t.test('unpinSession failures report incomplete registry cleanup', async () => {
     const brokenContext = {
       ...mockContext,
       get: (serviceName) => {
@@ -224,12 +231,10 @@ test('SessionDeleteService describe and full delete lifecycle', async (t) => {
       }
     };
     const robustService = new SessionDeleteService(brokenContext);
-    // Should not throw even if unpinSession throws
-    await assert.doesNotReject(async () => {
-      await robustService.release(sessionId);
-    });
+    const result = await robustService.release(sessionId);
+    assert.equal(result.runtime, true);
+    assert.equal(result.registry, false);
+    assert.deepEqual(result.failures, [{ stage: 'registry', message: 'Error: Simulated registry lock' }]);
   });
 
-  // Cleanup outer temp dir
-  await fs.rm(tempDir, { recursive: true, force: true });
 });

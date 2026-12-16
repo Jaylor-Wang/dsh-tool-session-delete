@@ -37,13 +37,30 @@ DSH 原生自带的「归档」（Archive）是可逆操作，会将记录保存
 
 这导致的典型现象是：连续删除多个会话时，先前删除的会话会重新冒出；或者被删除的会话 ID 永久堆积在 `workspace.json` 的归档列表中成为死引用。
 
-本插件的 `release()` 严格遵循宿主 Fiber 的解绑顺序：
-- **先解绑 Agents，再解绑 Sessions**（防止 `agent/disposed` 意外反向重新广播 `api-session/added`）；
+本插件的 `release()` 调用宿主注册表的解绑方法：
+
+- **先解绑 Sessions，再解绑 Agents**（防止 `agent/disposed` 反向重新广播 `api-session/added`）；
 - 从工作区归档集合中调用 `unarchiveSession(id)` 并解除置顶 `unpinSession(id)`；
 - 从当前工作区调用 `workspace.detachSession(id)`；
 - 针对 Windows 文件锁与反病毒软件扫描，内置退避重试（`rmWithRetry`）与延迟落盘缓冲（`STOP_SETTLE_MS`），杜绝 `EBUSY / EPERM` 报错。
 
-浏览器端同时维护 `retired` 集合，在每次列表刷新后自动补全移除，确保界面平滑、零复活、零闪烁。
+浏览器仅在宿主确认完整删除后移除会话条目。
+
+## 兼容性与失败处理
+
+支持 `@deepseek-ai/dsh-session-persistence-jsonl` 后端，已核对 DSH `0.3.0-rc.1`。
+日志路径来自公开的 `stat().location` 快照，可正确定位历史格式；不再调用私有 `locate()`。
+宿主尚无跨后端删除 API，因此 SQLite 等后端会在归档、停止活动前明确拒绝。
+运行时解绑仍依赖内部注册表方法，已集中封装并增加能力预检及解绑后校验。
+
+确认按钮在详情加载成功前禁用。归档、停止活动或 flush 失败时中止文件删除；此时会话可能已停止并保持归档。
+仅当日志、运行时、注册表和缓存阶段全部完成才返回 `deleted: true`，即使原先没有文件也视为成功。
+`removed` 单独记录实际移除的产物；部分失败返回 `deleted: false`、`completed` 与 `failures`，弹窗保持打开并允许重试。
+宿主在内存中保留未完成删除，支持日志和 live 实例已移除后的重试；该重试状态不跨宿主重启保存。
+清理完成前保留归档门禁。
+
+运行 `npm test` 验证回归测试。设置 `DSH_TEST_HOST_ROOT` 为本机 DSH 安装根目录后，运行
+`node --import=./test/loader.mjs --test test/host-contract.test.mjs` 可额外验证实际宿主持久化与生命周期接口。
 
 ## 安装指南
 
