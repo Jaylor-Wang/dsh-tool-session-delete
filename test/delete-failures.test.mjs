@@ -47,7 +47,12 @@ async function fixture(t, { materialized = true, live = true, filename = 'sessio
       detachEntered: (entry) => { calls.push('session/disposed'); store.delete(entry.id); },
     },
     sessionPersistence: persistence,
-    parallel: async () => { calls.push('stop'); },
+    parallel: async (event, payload) => {
+      if (event !== 'workspace/session-stop' || payload?.sessionIds?.[0] !== sessionId) {
+        throw new Error('invalid workspace/session-stop request');
+      }
+      calls.push('stop');
+    },
     waterfall: async () => [],
     logger: { warn() {} },
     get: (name) => ({
@@ -69,21 +74,23 @@ test('flush failure preserves the log, live entries and checkpoint', async (t) =
   assert.equal(await fs.readFile(f.log, 'utf8'), 'preserve on refusal');
   assert.equal(f.store.has(f.sessionId), true);
   assert.equal(f.agents.store.has(f.sessionId), true);
-  assert.deepEqual(f.calls, ['archive', 'stop']);
+  assert.deepEqual(f.calls, ['archive']);
 });
 
-test('archive and stop failures abort before flush or deletion', async (t) => {
-  for (const stage of ['archive', 'stop']) {
-    await t.test(stage, async (t) => {
-      const f = await fixture(t);
-      const fail = async () => { throw new Error(`${stage} failed`); };
-      if (stage === 'archive') f.registry.archiveSession = fail;
-      else f.ctx.parallel = fail;
-      await assert.rejects(f.service.deleteSession(request(f)), new RegExp(`${stage} failed`));
-      assert.equal(await exists(f.log), true);
-      assert.equal(f.calls.includes('flush'), false);
-    });
-  }
+test('archive failure aborts before flush or deletion', async (t) => {
+  const f = await fixture(t);
+  f.registry.archiveSession = async () => { throw new Error('archive failed'); };
+  await assert.rejects(f.service.deleteSession(request(f)), /archive failed/);
+  assert.equal(await exists(f.log), true);
+  assert.equal(f.calls.includes('flush'), false);
+});
+
+test('hosts without DSH 0.4.x archive admission are rejected before side effects', async (t) => {
+  const f = await fixture(t);
+  f.registry.archiveSession = undefined;
+  await assert.rejects(f.service.deleteSession(request(f)), { code: 'delete/unsupported' });
+  assert.deepEqual(f.calls, []);
+  assert.equal(await exists(f.log), true);
 });
 
 test('incompatible backends and live teardown are refused before side effects', async (t) => {

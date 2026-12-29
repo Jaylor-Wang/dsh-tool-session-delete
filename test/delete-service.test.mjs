@@ -136,7 +136,9 @@ test('SessionDeleteService describe and full delete lifecycle', async (t) => {
 
     // 1. Quiesce
     assert.equal(calls.archived.length, 1);
-    assert.deepEqual(calls.parallel, [{ event: 'workspace/session-stop', payload: { sessionId } }]);
+    // DSH 0.4.x archive admission dispatches the stop event itself; the
+    // delete service must not send a duplicate request.
+    assert.deepEqual(calls.parallel, []);
     assert.deepEqual(calls.flushed, [sessionId]);
 
     // 2. Disk log unlinked

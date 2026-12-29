@@ -59,16 +59,17 @@ after the Host reports a complete deletion.
 ## Compatibility and failure handling
 
 The supported storage backend is `@deepseek-ai/dsh-session-persistence-jsonl`.
-The implementation was checked against DSH `0.3.0-rc.1` and requires public
-`stat().location` snapshots, including historical generations. SQLite and other
+The implementation targets DSH 0.4.x and requires public `stat().location`
+snapshots, including historical generations. SQLite and other
 backends are refused before archiving or stopping work; DSH currently has no
 backend-independent deletion API. Live teardown still uses internal registry
 methods, isolated behind capability and postcondition checks; incompatible live
 registries are refused before deletion.
 
 The confirmation button stays disabled until session details load successfully.
-Archive, stop, or flush failures abort before artifact removal (work may already
-be stopped and the Session may remain archived). `deleted: true` means the log,
+Host archive failures abort before artifact removal (work may already be stopped
+and the Session may remain archived). DSH 0.4.x archive admission owns the
+single stop dispatch. `deleted: true` means the log,
 runtime, registry, and checkpoint stages all completed, even if no files existed.
 `removed` separately reports which artifacts were actually removed. Partial
 failures return `deleted: false`, `completed`, and `failures`; the dialog stays
